@@ -81,6 +81,8 @@ h1{font-size:22px;margin:8px 0 14px}
 .chart .area{fill:var(--accent-weak);opacity:.7}
 .chart .dot{fill:var(--accent);stroke:var(--card);stroke-width:2}
 .chart .dot.sel{r:6}
+.chart .dot.inj{fill:var(--card);stroke:var(--warn);stroke-width:2.5}
+.chip.inj{background:var(--warn-weak);color:var(--warn)}
 .chart .bar{fill:var(--accent);opacity:.45}
 .chart .bar.last,.chart .bar.sel{opacity:1}
 .chart .hit{fill:transparent;cursor:pointer}
@@ -113,9 +115,14 @@ th{color:var(--muted);font-weight:600}
 #reo .ri.drag{transition:none;box-shadow:0 10px 28px rgba(0,0,0,.25);outline:2px solid var(--accent);z-index:2;transform:scale(1.03)}
 @media (prefers-reduced-motion:reduce){#reo .ri{transition:none}}
 .card.skipped{opacity:.55}
-.head{display:flex;gap:6px;align-items:center}
-.name{flex:1;min-width:0;border:1px solid var(--line);background:transparent;border-radius:10px;padding:9px 10px;font-weight:700}
+.head{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.head .ctl{display:flex;gap:6px;margin-left:auto;padding-left:26px}
+.name{flex:1 1 200px;min-width:0;border:1px solid var(--line);background:transparent;border-radius:10px;padding:9px 10px;font-weight:700}
 .setsel{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:9px 6px;font-weight:600}
+.injbtn{border:1px solid var(--line);background:transparent;border-radius:10px;padding:8px 9px;font-size:13px;color:var(--muted);white-space:nowrap}
+.injbtn.on{background:var(--warn);border-color:var(--warn);color:#fff;font-weight:700}
+.card.injured{box-shadow:inset 0 0 0 2px var(--warn)}
+.injnote{color:var(--warn);font-weight:700}
 .skipbtn{border:1px solid var(--line);background:transparent;border-radius:10px;padding:8px 9px;font-size:13px;color:var(--muted);white-space:nowrap}
 .skipbtn.on{background:var(--warn-weak);border-color:var(--warn);color:var(--warn);font-weight:700}
 .sub{font-size:12px;color:var(--muted);margin:6px 2px 2px;min-height:0}
@@ -231,6 +238,14 @@ const today = () => { const d = new Date(); return `${d.getMonth()+1}/${d.getDat
 const getLog = (w, s) => D.logs[w] && D.logs[w][s];
 
 // 같은 회차, 같은 슬롯의 가장 최근 지난 기록
+// 비교용: 부상(유지 운동)으로 표시한 주는 건너뛰고 그 전 정상 기록과 비교
+function prevCmp(w, s, id) {
+  for (let k = w - 1; k >= 1; k--) {
+    const l = getLog(k, s);
+    if (l && l.ex[id] && !l.ex[id].injury) return {rec: l.ex[id], week: k};
+  }
+  return null;
+}
 function prevRec(w, s, id) {
   for (let k = w - 1; k >= 1; k--) {
     const l = getLog(k, s);
@@ -341,20 +356,27 @@ function renderHome() {
 
 function card(w, s, l, id) {
   const r = l.ex[id];
-  const p = prevRec(w, s, id), pr = p ? p.rec : null;
+  const last = prevRec(w, s, id);
+  const p = prevCmp(w, s, id), pr = p ? p.rec : null;
   const changed = pr && pr.name.trim() !== r.name.trim();
   const cmp = pr && !changed && !pr.skip;   // 비교 가능한 지난 기록
+  const inj = !!r.injury && !r.skip;
   let sub = '';
   if (changed) sub = `<span class="chg">(종목 바뀜)</span> 이전: ${esc(pr.name || '이름 없음')}`;
   else if (!pr && hasEarlier(w, s)) sub = `<span class="new">(새 종목)</span>`;
   else if (pr && pr.skip) sub = `지난번(${p.week}주차) 생략함`;
+  if (last && last.rec.injury && p && p.week !== last.week && !inj) sub += `${sub ? ' · ' : ''}지난번은 부상 전 ${p.week}주차 기준`;
+  if (inj) sub = `<span class="injnote">🩹 부상 · 유지 목적 운동</span> (성장 비교에서 제외)` + (sub ? ' · ' + sub : '');
 
-  let h = `<div class="card ${r.skip ? 'skipped' : ''}" data-id="${id}">
+  let h = `<div class="card ${r.skip ? 'skipped' : ''} ${inj ? 'injured' : ''}" data-id="${id}">
     <div class="head">
       <span class="grip" data-grip="${id}" aria-label="끌어서 순서 바꾸기">⋮⋮</span>
       <input class="name" data-a="name" data-id="${id}" value="${esc(r.name)}" placeholder="종목명 입력">
-      <select class="setsel" data-a="sets" data-id="${id}">${opts(1, 10, r.sets, '세트')}</select>
-      <button class="skipbtn ${r.skip ? 'on' : ''}" data-a="skipex" data-id="${id}">${r.skip ? '생략됨' : '생략'}</button>
+      <div class="ctl">
+        <select class="setsel" data-a="sets" data-id="${id}">${opts(1, 10, r.sets, '세트')}</select>
+        <button class="skipbtn ${r.skip ? 'on' : ''}" data-a="skipex" data-id="${id}">${r.skip ? '생략됨' : '생략'}</button>
+        <button class="injbtn ${r.injury ? 'on' : ''}" data-a="injex" data-id="${id}">${r.injury ? '🩹 부상' : '부상'}</button>
+      </div>
     </div>
     ${sub ? `<div class="sub">${sub}</div>` : ''}`;
 
@@ -368,8 +390,8 @@ function card(w, s, l, id) {
       if (counted(v)) vol += v.w * v.r;
       if (v.done && !v.skip) doneN++;
       const pv = cmp && i < pr.sets ? pr.vals[i] : null;
-      const kc = pv && !pv.skip ? (v.w > pv.w ? 'up' : v.w < pv.w ? 'down' : '') : '';
-      const rc = pv && !pv.skip ? (v.r > pv.r ? 'up' : v.r < pv.r ? 'down' : '') : '';
+      const kc = pv && !pv.skip && !inj ? (v.w > pv.w ? 'up' : v.w < pv.w ? 'down' : '') : '';
+      const rc = pv && !pv.skip && !inj ? (v.r > pv.r ? 'up' : v.r < pv.r ? 'down' : '') : '';
       const prevTxt = !cmp ? '' : !pv ? '–' : pv.skip ? '생략' : `${wt(pv.w)}×${pv.r}`;
       const dn = v.done && !v.skip;
       h += `<div class="set ${v.skip ? 'skipped' : ''} ${dn ? 'done' : ''}">
@@ -387,7 +409,7 @@ function card(w, s, l, id) {
       let pvol = 0;
       for (let i = 0; i < pr.sets; i++) if (counted(pr.vals[i])) pvol += pr.vals[i].w * pr.vals[i].r;
       const d = vol - pvol;
-      volTxt += ` · 지난번 ${pvol.toLocaleString()}kg ` + (!doneN ? '' :
+      volTxt += ` · 지난번 ${pvol.toLocaleString()}kg ` + (!doneN || inj ? '' :
         d > 0 ? `<span class="up">▲${d.toLocaleString()}</span>` : d < 0 ? `<span class="down">▼${(-d).toLocaleString()}</span>` : '(동일)');
     }
     h += `<div class="foot"><span>${volTxt}</span><button class="del" data-a="del" data-id="${id}">종목 삭제</button></div>`;
@@ -452,6 +474,7 @@ app.addEventListener('click', async e => {
   }
   const r = l.ex[id]; if (!r) return;
   if (a === 'skipex') r.skip = !r.skip;
+  if (a === 'injex') r.injury = !r.injury;
   if (a === 'skipset') { r.vals[i].skip = !r.vals[i].skip; if (r.vals[i].skip) r.vals[i].done = false; }
   if (a === 'doneset') { r.vals[i].done = !r.vals[i].done; if (r.vals[i].done) r.vals[i].skip = false; }
   if (a === 'del') {
@@ -627,11 +650,12 @@ function collect(type) {
              vol: sets.reduce((a, v) => a + v.r, 0), sets: sets.map(v => `맨몸×${v.r}`).join(', ')}
           : {wk: k, unit: 'kg', top: top.w, topR: top.r, e1: Math.round(e1rm(best.w, best.r)), vol,
              sets: sets.map(v => `${v.w}×${v.r}`).join(', ')};
+        pt.inj = !!r.injury;
         const last = e.pts[e.pts.length - 1];
         if (last && last.wk === k) {   // 같은 주에 같은 종목을 두 번 했으면 합침
           last.vol += pt.vol; last.sets += ' / ' + pt.sets;
           if (pt.top > last.top) { last.top = pt.top; last.topR = pt.topR; }
-          last.e1 = Math.max(last.e1, pt.e1);
+          last.e1 = Math.max(last.e1, pt.e1); last.inj = last.inj || pt.inj;
         } else e.pts.push(pt);
       }
     }
@@ -640,8 +664,11 @@ function collect(type) {
   return {list: [...map.values()].sort((a, b) => a.s - b.s || a.ord - b.ord), weekly};
 }
 
-function trend(pts, m) {
+function trend(all, m) {
+  if (all.length && all[all.length - 1].inj) return {k: 'inj', t: '🩹 부상 유지 중'};
+  const pts = all.filter(p => !p.inj);   // 부상 주차는 성장 판단에서 제외
   const v = pts.map(p => p[m]), n = v.length;
+  if (!n) return {k: 'inj', t: '🩹 부상 유지 중'};
   if (n < 2) return {k: 'na', t: '기록 1회'};
   let mi = 0; v.forEach((x, i) => { if (x > v[mi]) mi = i; });
   const prevMax = Math.max(...v.slice(0, -1));
@@ -654,7 +681,7 @@ function trend(pts, m) {
 
 function tipText(p, m) {
   const label = p.unit === '회' ? (m === 'vol' ? '총 횟수' : '최고 횟수') : METRIC[m];
-  return `${p.wk}주차 · ${label} ${fmt(p[m])}${p.unit} · 세트 ${p.sets}`;
+  return `${p.wk}주차${p.inj ? ' 🩹부상' : ''} · ${label} ${fmt(p[m])}${p.unit} · 세트 ${p.sets}`;
 }
 
 function lineChart(pts, m) {
@@ -678,7 +705,7 @@ function lineChart(pts, m) {
   let dots = '', hits = '';
   const colW = n === 1 ? W : (W - L - R) / (n - 1);
   pts.forEach((p, i) => {
-    dots += `<circle cx="${x(i)}" cy="${y(p[m])}" r="${i === n - 1 ? 5 : 3.5}" class="dot${i === n - 1 ? ' last' : ''}" data-i="${i}"/>`;
+    dots += `<circle cx="${x(i)}" cy="${y(p[m])}" r="${i === n - 1 ? 5 : 3.5}" class="dot${i === n - 1 ? ' last' : ''}${p.inj ? ' inj' : ''}" data-i="${i}"/>`;
     hits += `<rect x="${x(i) - colW / 2}" y="0" width="${colW}" height="${H}" class="hit" data-tip="${esc(tipText(p, m))}" data-i="${i}"/>`;
   });
   return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="${METRIC[m]} 추이">${g}${area}<path d="${path}" class="ln"/>${dots}${hits}</svg>`;
@@ -737,16 +764,17 @@ function renderStats() {
       const lbl = D.sessions[e.s].label;
       h += `<div class="grp">${sName(e.s).replace('바쁜 주 ', '')}${lbl ? ' · ' + esc(lbl) : ''}</div>`;
     }
-    const p0 = e.pts[0], pn = e.pts[e.pts.length - 1], t = tr[i];
-    const pct = e.pts.length > 1 && p0[stM] ? Math.round((pn[stM] - p0[stM]) / p0[stM] * 100) : null;
+    const ok = e.pts.filter(p => !p.inj).length ? e.pts.filter(p => !p.inj) : e.pts;   // 처음→지금은 부상 주차 제외
+    const p0 = ok[0], pn = ok[ok.length - 1], t = tr[i];
+    const pct = ok.length > 1 && p0[stM] ? Math.round((pn[stM] - p0[stM]) / p0[stM] * 100) : null;
     h += `<div class="panel chartbox">
       <div class="ph"><span class="exn">${esc(e.name)}</span><span class="chip ${t.k}">${t.t}</span></div>
       <div class="big">${fmt(p0[stM])} → <b>${fmt(pn[stM])}${pn.unit}</b>${pct !== null ? ` <span class="${pct > 0 ? 'cu' : pct < 0 ? 'cd' : ''}">(${pct > 0 ? '+' : ''}${pct}%)</span>` : ''}</div>
       ${lineChart(e.pts, stM)}
-      <div class="readout">${esc(tipText(pn, stM))}</div>
+      <div class="readout">${esc(tipText(e.pts[e.pts.length - 1], stM))}</div>
       <details><summary>기록 표 보기</summary><div class="tw"><table>
         <tr><th>주차</th><th>세트 (kg×회)</th><th>1RM</th><th>볼륨</th></tr>
-        ${e.pts.slice().reverse().map(p => `<tr><td>${p.wk}주</td><td>${p.sets}</td><td>${fmt(p.e1)}</td><td>${fmt(p.vol)}</td></tr>`).join('')}
+        ${e.pts.slice().reverse().map(p => `<tr><td>${p.wk}주${p.inj ? ' 🩹' : ''}</td><td>${p.sets}</td><td>${fmt(p.e1)}</td><td>${fmt(p.vol)}</td></tr>`).join('')}
       </table></div></details>
     </div>`;
   });
