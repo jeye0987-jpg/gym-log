@@ -123,6 +123,10 @@ th{color:var(--muted);font-weight:600}
 .injbtn.on{background:var(--warn);border-color:var(--warn);color:#fff;font-weight:700}
 .card.injured{box-shadow:inset 0 0 0 2px var(--warn)}
 .injnote{color:var(--warn);font-weight:700}
+.newrec{color:var(--up);font-weight:800}
+.bestnote{color:var(--accent);font-weight:700}
+.plat{color:var(--text);font-weight:700}
+.plat.hot{color:var(--down)}
 .skipbtn{border:1px solid var(--line);background:transparent;border-radius:10px;padding:8px 9px;font-size:13px;color:var(--muted);white-space:nowrap}
 .skipbtn.on{background:var(--warn-weak);border-color:var(--warn);color:var(--warn);font-weight:700}
 .sub{font-size:12px;color:var(--muted);margin:6px 2px 2px;min-height:0}
@@ -148,9 +152,9 @@ th{color:var(--muted);font-weight:600}
 .prev{font-size:12px;color:var(--muted);text-align:right;white-space:nowrap}
 .set.skipped .val,.set.skipped .no{opacity:.35}
 .set.skipped .val select{pointer-events:none}
-.foot{display:flex;justify-content:space-between;align-items:center;margin-top:6px;font-size:12px;color:var(--muted)}
+.foot{display:flex;flex-wrap:wrap;gap:4px 8px;justify-content:space-between;align-items:center;margin-top:6px;font-size:12px;color:var(--muted)}
 .foot .up{color:var(--up);font-weight:700}.foot .down{color:var(--down);font-weight:700}
-.del{border:0;background:transparent;color:var(--muted);font-size:12px;text-decoration:underline;padding:4px}
+.del{flex:none;margin-left:auto;border:0;background:transparent;color:var(--muted);font-size:12px;text-decoration:underline;padding:4px}
 .skipnote{margin-top:8px;font-size:13px;color:var(--warn);font-weight:600}
 .add{width:100%;border:2px dashed var(--line);background:transparent;border-radius:16px;padding:14px;color:var(--muted);font-weight:700}
 .empty{text-align:center;color:var(--muted);font-size:14px;padding:24px 0}
@@ -265,12 +269,42 @@ function lastByName(name, exclude) {
   }
   return null;
 }
+/* 최고 기록 판단: 최고 무게가 높을수록 신기록, 같으면 볼륨(맨몸은 총 횟수)이 큰 쪽 */
+function score(rec) {
+  const sets = rec.vals.slice(0, rec.sets).filter(counted);
+  if (!sets.length) return null;
+  const top = Math.max(...sets.map(v => v.w));
+  const vol = top === 0 ? sets.reduce((a, v) => a + v.r, 0) : sets.reduce((a, v) => a + v.w * v.r, 0);
+  return {top, vol};
+}
+const better = (a, b) => a.top > b.top || (a.top === b.top && a.vol > b.vol);
+// 같은 회차·같은 종목명의 지난 기록 (부상·생략 제외), 오래된 순
+function history(w, s, name) {
+  name = (name || '').trim(); if (!name) return [];
+  const out = [];
+  for (let k = 1; k < w; k++) {
+    const l = getLog(k, s); if (!l) continue;
+    for (const id of l.order) {
+      const r = l.ex[id];
+      if (!r || r.skip || r.injury || r.name.trim() !== name) continue;
+      const sc = score(r); if (sc) { out.push({week: k, rec: r, sc}); break; }
+    }
+  }
+  return out;
+}
+function bestOf(hist) {
+  let bi = -1;
+  hist.forEach((h, i) => { if (bi < 0 || better(h.sc, hist[bi].sc)) bi = i; });
+  return bi < 0 ? null : {...hist[bi], idx: bi, plateau: hist.length - 1 - bi};
+}
 function newRec(w, s, sl) {
-  const p = prevRec(w, s, sl.id), src = p ? p.rec : (sl.seed ? {vals: sl.seed} : null);
+  const p = prevRec(w, s, sl.id), best = bestOf(history(w, s, sl.name));
+  const src = best ? best.rec : p ? p.rec : (sl.seed ? {vals: sl.seed} : null);
+  const alt = p ? p.rec : null;
   const len = Math.max(sl.sets, src ? src.vals.length : 0);
   const vals = [];
   for (let i = 0; i < len; i++) {
-    const v = (src && src.vals[i]) || vals[i - 1] || DEF;
+    const v = (src && src.vals[i]) || (alt && alt.vals[i]) || vals[i - 1] || DEF;
     vals.push({w: v.w, r: v.r, skip: false});
   }
   return {name: sl.name, sets: sl.sets, skip: false, vals};
@@ -291,10 +325,10 @@ function syncTemplate(w, s) {
   D.sessions[s].slots = l.order.map(id => ({id, name: l.ex[id].name, sets: l.ex[id].sets}));
 }
 function fillVals(r, w, s, id) {
-  const p = prevRec(w, s, id);
+  const p = prevRec(w, s, id), best = bestOf(history(w, s, r.name));
   while (r.vals.length < r.sets) {
     const i = r.vals.length;
-    const v = (p && p.rec.vals[i]) || r.vals[i - 1] || DEF;
+    const v = (best && best.rec.vals[i]) || (p && p.rec.vals[i]) || r.vals[i - 1] || DEF;
     r.vals.push({w: v.w, r: v.r, skip: false});
   }
 }
@@ -356,17 +390,22 @@ function renderHome() {
 
 function card(w, s, l, id) {
   const r = l.ex[id];
-  const last = prevRec(w, s, id);
-  const p = prevCmp(w, s, id), pr = p ? p.rec : null;
-  const changed = pr && pr.name.trim() !== r.name.trim();
-  const cmp = pr && !changed && !pr.skip;   // 비교 가능한 지난 기록
+  const last = prevRec(w, s, id), lr = last ? last.rec : null;
+  const best = bestOf(history(w, s, r.name)), pr = best ? best.rec : null;
+  const cmp = !!pr;                          // 최고 기록과 비교
   const inj = !!r.injury && !r.skip;
+  const cur = score(r);
+  const isNew = cmp && cur && !inj && better(cur, best.sc);
   let sub = '';
-  if (changed) sub = `<span class="chg">(종목 바뀜)</span> 이전: ${esc(pr.name || '이름 없음')}`;
-  else if (!pr && hasEarlier(w, s)) sub = `<span class="new">(새 종목)</span>`;
-  else if (pr && pr.skip) sub = `지난번(${p.week}주차) 생략함`;
-  if (last && last.rec.injury && p && p.week !== last.week && !inj) sub += `${sub ? ' · ' : ''}지난번은 부상 전 ${p.week}주차 기준`;
-  if (inj) sub = `<span class="injnote">🩹 부상 · 유지 목적 운동</span> (성장 비교에서 제외)` + (sub ? ' · ' + sub : '');
+  if (lr && lr.name.trim() !== r.name.trim()) sub = `<span class="chg">(종목 바뀜)</span> 이전: ${esc(lr.name || '이름 없음')}`;
+  else if (!lr && hasEarlier(w, s)) sub = `<span class="new">(새 종목)</span>`;
+  let stat = '';
+  if (inj) stat = `<span class="injnote">🩹 부상 · 유지 목적 운동</span> (성장 비교에서 제외)`;
+  else if (isNew) stat = `<span class="newrec">🔥 신기록!</span> ${best.week}주차 최고 기록을 넘었어요` +
+    (cur.top > best.sc.top && cur.vol < best.sc.vol ? ' · 무게 ▲ 새로운 도전' : '');
+  else if (cmp && best.plateau === 0) stat = `<span class="bestnote">🏆 최고 기록 ${best.week}주차</span> · 이번에 넘으면 신기록`;
+  else if (cmp) stat = `<span class="${best.plateau >= 3 ? 'plat hot' : 'plat'}">⏳ ${best.plateau}주째 정체</span> · 최고 기록 ${best.week}주차`;
+  sub = [stat, sub].filter(Boolean).join(' · ');
 
   let h = `<div class="card ${r.skip ? 'skipped' : ''} ${inj ? 'injured' : ''}" data-id="${id}">
     <div class="head">
@@ -383,7 +422,7 @@ function card(w, s, l, id) {
   if (r.skip) {
     h += `<div class="skipnote">이번 주 이 종목은 생략했어요 (다시 누르면 해제)</div>`;
   } else {
-    h += `<div class="sets"><div class="sethead"><span></span><span>무게</span><span>횟수</span><span>${cmp ? '지난번' : ''}</span></div>`;
+    h += `<div class="sets"><div class="sethead"><span></span><span>무게</span><span>횟수</span><span>${cmp ? '최고 기록' : ''}</span></div>`;
     let vol = 0, doneN = 0;
     for (let i = 0; i < r.sets; i++) {
       const v = r.vals[i];
@@ -405,12 +444,14 @@ function card(w, s, l, id) {
     }
     h += `</div>`;
     let volTxt = `<span class="donecnt">✓ ${doneN}/${r.vals.slice(0, r.sets).filter(v => !v.skip).length}</span> · 볼륨 ${vol.toLocaleString()}kg`;
-    if (cmp) {
-      let pvol = 0;
-      for (let i = 0; i < pr.sets; i++) if (counted(pr.vals[i])) pvol += pr.vals[i].w * pr.vals[i].r;
-      const d = vol - pvol;
-      volTxt += ` · 지난번 ${pvol.toLocaleString()}kg ` + (!doneN || inj ? '' :
-        d > 0 ? `<span class="up">▲${d.toLocaleString()}</span>` : d < 0 ? `<span class="down">▼${(-d).toLocaleString()}</span>` : '(동일)');
+    if (cmp && best.sc.top > 0) {
+      const pvol = best.sc.vol, d = vol - pvol;
+      let diff = '';
+      if (doneN && !inj) {
+        if (cur && cur.top > best.sc.top) diff = `<span class="up">무게 ▲${fmt(cur.top - best.sc.top)}kg</span>`;
+        else diff = d > 0 ? `<span class="up">▲${d.toLocaleString()}</span>` : d < 0 ? `<span class="down">▼${(-d).toLocaleString()}</span>` : '(동일)';
+      }
+      volTxt += ` · 최고 ${pvol.toLocaleString()}kg ${diff}`;
     }
     h += `<div class="foot"><span>${volTxt}</span><button class="del" data-a="del" data-id="${id}">종목 삭제</button></div>`;
   }
@@ -664,19 +705,14 @@ function collect(type) {
   return {list: [...map.values()].sort((a, b) => a.s - b.s || a.ord - b.ord), weekly};
 }
 
-function trend(all, m) {
+function trend(all) {
   if (all.length && all[all.length - 1].inj) return {k: 'inj', t: '🩹 부상 유지 중'};
   const pts = all.filter(p => !p.inj);   // 부상 주차는 성장 판단에서 제외
-  const v = pts.map(p => p[m]), n = v.length;
-  if (!n) return {k: 'inj', t: '🩹 부상 유지 중'};
-  if (n < 2) return {k: 'na', t: '기록 1회'};
-  let mi = 0; v.forEach((x, i) => { if (x > v[mi]) mi = i; });
-  const prevMax = Math.max(...v.slice(0, -1));
-  if (v[n - 1] > prevMax) return {k: 'up', t: '▲ 최고 기록'};
-  const since = n - 1 - mi;
-  if (since >= 3) return {k: 'flat', t: `■ 정체 ${since}회째`};
-  if (v[n - 1] < v[n - 2]) return {k: 'down', t: '▼ 지난번보다 낮음'};
-  return {k: 'keep', t: '● 유지'};
+  if (!pts.length) return {k: 'inj', t: '🩹 부상 유지 중'};
+  if (pts.length < 2) return {k: 'na', t: '기록 1회'};
+  const b = bestOf(pts.map(p => ({week: p.wk, sc: {top: p.top, vol: p.vol}})));
+  if (b.plateau === 0) return {k: 'up', t: '🔥 최고 기록'};
+  return {k: b.plateau >= 3 ? 'flat' : 'keep', t: `⏳ ${b.plateau}주째 정체`};
 }
 
 function tipText(p, m) {
@@ -733,7 +769,7 @@ function barChart(weekly) {
 
 function renderStats() {
   const {list, weekly} = collect(stT);
-  const tr = list.map(e => trend(e.pts, stM));
+  const tr = list.map(e => trend(e.pts));
   const cnt = k => tr.filter(t => t.k === k).length;
   let h = `<div class="top"><button class="back" data-a="home">‹ 목록</button><div class="ttl">성장 한눈에 보기</div></div>
   <div class="seg">
@@ -748,7 +784,7 @@ function renderStats() {
   h += `<div class="tiles">
     <div class="tile"><b>${weekly.length}</b><span>기록한 주</span></div>
     <div class="tile"><b class="cu">${cnt('up')}</b><span>최고 기록 갱신</span></div>
-    <div class="tile"><b class="cf">${cnt('flat')}</b><span>정체 (3회 이상)</span></div>
+    <div class="tile"><b class="cf">${cnt('flat')}</b><span>3주 이상 정체</span></div>
   </div>
   <div class="panel chartbox">
     <div class="ph"><span>주차별 총 볼륨</span>${vd !== null ? `<span class="${vd >= 0 ? 'cu' : 'cd'}">처음 대비 ${vd >= 0 ? '+' : ''}${vd}%</span>` : ''}</div>
@@ -756,7 +792,7 @@ function renderStats() {
     <div class="readout">${last.wk}주차 · 총 볼륨 ${fmt(last.vol)}kg</div>
   </div>
   <div class="seg small">${Object.keys(METRIC).map(k => `<button data-a="stM" data-m="${k}" class="${stM === k ? 'on' : ''}">${METRIC[k]}</button>`).join('')}</div>
-  <p class="hint">${stM === 'e1' ? '추정 1RM: 무게와 횟수를 합쳐 계산한 1회 최대 무게입니다. 무게가 같아도 횟수가 늘면 올라가요. 완료한 세트만 계산합니다.' : stM === 'top' ? '최고 무게: 그날 완료한 세트 중 가장 무거운 무게입니다.' : '볼륨: 그날 완료한 세트의 무게×횟수 합계입니다.'}</p>`;
+  <p class="hint">🔥 신기록 기준: 최고 무게가 오르면 신기록(볼륨이 줄어도), 무게가 같으면 볼륨이 커야 신기록. 부상한 주는 빼고 봅니다.<br>${stM === 'e1' ? '추정 1RM: 무게와 횟수를 합쳐 계산한 1회 최대 무게입니다. 무게가 같아도 횟수가 늘면 올라가요. 완료한 세트만 계산합니다.' : stM === 'top' ? '최고 무게: 그날 완료한 세트 중 가장 무거운 무게입니다.' : '볼륨: 그날 완료한 세트의 무게×횟수 합계입니다.'}</p>`;
   let curS = -1;
   list.forEach((e, i) => {
     if (e.s !== curS) {
