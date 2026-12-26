@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="운동기록">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -27,7 +27,8 @@
   --down:#ff6b6b;--down-weak:#3a1c1c;--warn:#ffb340;--warn-weak:#3a2c12;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;background:var(--bg);color:var(--text);
+html{touch-action:pan-y;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;touch-action:pan-y;background:var(--bg);color:var(--text);
   font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;font-size:16px}
 #app{max-width:480px;margin:0 auto;padding:calc(12px + env(safe-area-inset-top)) 16px calc(80px + env(safe-area-inset-bottom))}
 button{font:inherit;color:inherit;cursor:pointer}
@@ -660,7 +661,7 @@ function renderPaste() {
   <div class="panel">
     <p class="hint" style="margin:0 0 10px">백업 내용을 복사해 왔다면 아래 버튼을 누르거나, 입력칸을 길게 눌러 붙여넣기 하세요.</p>
     <button class="primary" style="margin:0 0 10px" data-a="clip">📋 클립보드에서 붙여넣기</button>
-    <textarea id="pasteBox" placeholder="여기에 붙여넣기" style="width:100%;height:160px;border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--bg);color:var(--text);font-size:14px"></textarea>
+    <textarea id="pasteBox" placeholder="여기에 붙여넣기" style="width:100%;height:160px;border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--bg);color:var(--text);font-size:16px"></textarea>
     <button class="primary" data-a="doPaste">불러오기</button>
   </div>`;
 }
@@ -842,6 +843,15 @@ function route() {
   render(); window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
+// 일반 앱처럼 화면 확대·축소 막기 (두 손가락 확대, 두 번 탭 확대)
+['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), {passive: false}));
+document.addEventListener('touchmove', e => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, {passive: false});
+let lastTap = 0;
+document.addEventListener('touchend', e => {
+  const now = Date.now();
+  if (now - lastTap < 300 && !e.target.closest('input,select,textarea,button')) e.preventDefault();
+  lastTap = now;
+}, {passive: false});
 route();
 // 아이폰이 저장공간을 정리할 때 기록이 지워지지 않도록 영구 저장 요청 + 오프라인 지원
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (_) {}
