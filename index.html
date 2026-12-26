@@ -170,6 +170,14 @@ th{color:var(--muted);font-weight:600}
 #modal button{flex:1;border:0;border-radius:12px;padding:12px;font-weight:700}
 #modal .no{background:var(--bg)}
 #modal .yes{background:var(--accent);color:#fff}
+.tm{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:24px}
+.tm .box{background:var(--card);border-radius:18px;padding:20px;width:100%;max-width:340px}
+.tm .msg{white-space:pre-line;line-height:1.5;margin-bottom:12px;font-weight:600}
+.tm .btns{display:flex;gap:8px}.tm button{flex:1;border:0;border-radius:12px;padding:12px;font-weight:700}
+.tm .no{background:var(--bg)}.tm .yes{background:var(--accent);color:#fff}
+.altbtn{border:1px solid var(--line);background:transparent;border-radius:10px;padding:8px 9px;font-size:13px;color:var(--muted);white-space:nowrap}
+.altbtn.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.altnote{color:var(--accent);font-weight:700}
 #toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);
   background:rgba(20,20,20,.85);color:#fff;font-size:13px;padding:7px 14px;border-radius:99px;opacity:0;transition:opacity .25s;pointer-events:none}
 #toast.show{opacity:1}
@@ -179,6 +187,9 @@ th{color:var(--muted);font-weight:600}
 <div id="app"></div>
 <div id="toast"></div>
 <div id="reo" hidden><div class="rt">끌어서 놓으면 순서가 바뀝니다</div></div>
+<div id="tmodal" class="tm" hidden><div class="box"><div class="msg"></div>
+  <input id="tIn" class="name" style="width:100%;margin-bottom:12px" placeholder="대체 종목명 (예: 케이블 플라이)">
+  <div class="btns"><button class="no" id="tNo">닫기</button><button class="no" id="tDel" hidden>대체 취소</button><button class="yes" id="tYes">확인</button></div></div></div>
 <div id="modal" hidden><div class="box"><div class="msg"></div><div class="btns"><button class="no" id="mNo">취소</button><button class="yes" id="mYes">확인</button></div></div></div>
 <input type="file" id="importFile" accept="application/json,.json" hidden>
 <script>
@@ -219,6 +230,19 @@ function load() {
 }
 let D = load();
 // 화면 안 확인창 (alert/confirm 대신)
+function askText(msg, value, canRemove) {
+  return new Promise(res => {
+    const m = document.getElementById('tmodal'), inp = document.getElementById('tIn');
+    m.querySelector('.msg').textContent = msg; inp.value = value || '';
+    document.getElementById('tDel').hidden = !canRemove;
+    m.hidden = false; setTimeout(() => inp.focus(), 50);
+    const done = v => { m.hidden = true; res(v); };
+    document.getElementById('tYes').onclick = () => done({value: inp.value});
+    inp.onkeydown = e => { if (e.key === 'Enter') done({value: inp.value}); };
+    document.getElementById('tNo').onclick = () => done(null);
+    document.getElementById('tDel').onclick = () => done({remove: true});
+  });
+}
 function ask(msg, okOnly) {
   return new Promise(res => {
     const m = document.getElementById('modal');
@@ -283,6 +307,7 @@ function score(rec) {
 }
 const better = (a, b) => a.top > b.top || (a.top === b.top && a.vol > b.vol);
 // 같은 회차·같은 종목명의 지난 기록 (부상·생략 제외), 오래된 순
+const eff = r => (r.alt || r.name || '').trim();   // 이번 주 실제로 한 종목명 (대체했으면 대체 종목)
 const bestFrom = () => Math.max(1, D.bestFrom || 1);
 function history(w, s, name) {
   name = (name || '').trim(); if (!name) return [];
@@ -291,7 +316,7 @@ function history(w, s, name) {
     const l = getLog(k, s); if (!l) continue;
     for (const id of l.order) {
       const r = l.ex[id];
-      if (!r || r.skip || r.injury || r.name.trim() !== name) continue;
+      if (!r || r.skip || r.injury || eff(r) !== name) continue;
       const sc = score(r); if (sc) { out.push({week: k, rec: r, sc}); break; }
     }
   }
@@ -399,7 +424,7 @@ function renderHome() {
 function card(w, s, l, id) {
   const r = l.ex[id];
   const last = prevRec(w, s, id), lr = last ? last.rec : null;
-  const best = bestOf(history(w, s, r.name)), pr = best ? best.rec : null;
+  const best = bestOf(history(w, s, eff(r))), pr = best ? best.rec : null;
   const cmp = !!pr;                          // 최고 기록과 비교
   const inj = !!r.injury && !r.skip;
   const cur = score(r);
@@ -408,12 +433,13 @@ function card(w, s, l, id) {
   if (lr && lr.name.trim() !== r.name.trim()) sub = `<span class="chg">(종목 바뀜)</span> 이전: ${esc(lr.name || '이름 없음')}`;
   else if (!lr && hasEarlier(w, s)) sub = `<span class="new">(새 종목)</span>`;
   let stat = '';
+  const alt = r.alt && !r.skip ? `<span class="altnote">🔁 대체: ${esc(r.alt)}</span> (이번 주만 · 원래 ${esc(r.name || '이름 없음')})` : '';
   if (inj) stat = `<span class="injnote">🩹 부상 · 유지 목적 운동</span> (성장 비교에서 제외)`;
   else if (isNew) stat = `<span class="newrec">🔥 신기록!</span> ${best.week}주차 최고 기록을 넘었어요` +
     (cur.top > best.sc.top && cur.vol < best.sc.vol ? ' · 무게 ▲ 새로운 도전' : '');
   else if (cmp && best.plateau === 0) stat = `<span class="bestnote">🏆 최고 기록 ${best.week}주차</span> · 이번에 넘으면 신기록`;
   else if (cmp) stat = `<span class="${best.plateau >= 3 ? 'plat hot' : 'plat'}">⏳ ${best.plateau}주째 정체</span> · 최고 기록 ${best.week}주차`;
-  sub = [stat, sub].filter(Boolean).join(' · ');
+  sub = [alt, stat, sub].filter(Boolean).join(' · ');
 
   let h = `<div class="card ${r.skip ? 'skipped' : ''} ${inj ? 'injured' : ''}" data-id="${id}">
     <div class="head">
@@ -423,6 +449,7 @@ function card(w, s, l, id) {
         <select class="setsel" data-a="sets" data-id="${id}">${opts(1, 10, r.sets, '세트')}</select>
         <button class="skipbtn ${r.skip ? 'on' : ''}" data-a="skipex" data-id="${id}">${r.skip ? '생략됨' : '생략'}</button>
         <button class="injbtn ${r.injury ? 'on' : ''}" data-a="injex" data-id="${id}">${r.injury ? '🩹 부상' : '부상'}</button>
+        <button class="altbtn ${r.alt ? 'on' : ''}" data-a="altex" data-id="${id}">${r.alt ? '🔁 대체' : '대체'}</button>
       </div>
     </div>
     ${sub ? `<div class="sub">${sub}</div>` : ''}`;
@@ -430,7 +457,7 @@ function card(w, s, l, id) {
   if (r.skip) {
     h += `<div class="skipnote">이번 주 이 종목은 생략했어요 (다시 누르면 해제)</div>`;
   } else {
-    h += `<div class="sets"><div class="sethead"><span></span><span>무게</span><span>횟수</span><span>${cmp ? '최고 기록' : ''}</span></div>`;
+    h += `<div class="sets"><div class="sethead"><span></span><span>무게</span><span>횟수</span><span>${cmp ? '최고' : ''}</span></div>`;
     let vol = 0, doneN = 0;
     for (let i = 0; i < r.sets; i++) {
       const v = r.vals[i];
@@ -524,6 +551,21 @@ app.addEventListener('click', async e => {
   const r = l.ex[id]; if (!r) return;
   if (a === 'skipex') r.skip = !r.skip;
   if (a === 'injex') r.injury = !r.injury;
+  if (a === 'altex') {
+    const res = await askText(r.alt ? `대체 종목 변경\n(원래: ${r.name || '이름 없음'})` : `'${r.name || '이 종목'}' 대신 할 종목\n기구 고장·자리 없음 등으로 이번 주만 바꿉니다.`, r.alt || '', !!r.alt);
+    if (!res) return;
+    if (res.remove) {
+      if (r.altPrev) { r.sets = r.altPrev.sets; r.vals = r.altPrev.vals; }
+      delete r.alt; delete r.altPrev; toast('대체를 취소했어요');
+    } else {
+      const nm = res.value.trim(); if (!nm || nm === r.name.trim()) return;
+      if (!r.altPrev) r.altPrev = {sets: r.sets, vals: r.vals.map(v => ({...v}))};
+      r.alt = nm;
+      const b = bestOf(history(w, s, nm)) || (() => { const o = lastByName(nm, r); return o ? {rec: o} : null; })();
+      if (b) { r.sets = b.rec.sets; r.vals = b.rec.vals.map(v => ({w: v.w, r: v.r, skip: false})); toast(`'${nm}' 최고 기록을 불러왔어요`); }
+      else toast(`'${nm}'(으)로 대체했어요`);
+    }
+  }
   if (a === 'skipset') { r.vals[i].skip = !r.vals[i].skip; if (r.vals[i].skip) r.vals[i].done = false; }
   if (a === 'doneset') { r.vals[i].done = !r.vals[i].done; if (r.vals[i].done) r.vals[i].skip = false; }
   if (a === 'del') {
@@ -692,7 +734,7 @@ function collect(type) {
           if (!best || e1rm(v.w, v.r) > e1rm(best.w, best.r)) best = v;
         }
         if (!bw) wv += vol;
-        const key = r.name.trim();
+        const key = eff(r);
         let e = map.get(key);
         if (!e) { e = {name: key, s, ord: map.size, pts: []}; map.set(key, e); }
         const pt = bw
