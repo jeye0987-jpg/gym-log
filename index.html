@@ -56,6 +56,9 @@ h1{font-size:22px;margin:8px 0 14px}
 .newrow .primary{flex:1;padding:12px 6px}
 .primary small{display:block;font-size:12px;font-weight:500;opacity:.85;margin-top:2px}
 .primary.busy{background:var(--warn)}
+.bestset{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--card);border-radius:14px;padding:10px 12px 10px 14px;margin-top:8px;font-weight:700;font-size:15px}
+.bestset select{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 10px;font-weight:700}
+.bestnote2{font-size:12px;color:var(--muted);margin:6px 4px 0;line-height:1.5}
 .statbtn{width:100%;border:0;background:var(--card);border-radius:14px;padding:14px;font-weight:700;margin-top:10px;color:var(--accent)}
 .seg.small button{font-size:13px;padding:8px 2px}
 .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
@@ -279,10 +282,11 @@ function score(rec) {
 }
 const better = (a, b) => a.top > b.top || (a.top === b.top && a.vol > b.vol);
 // 같은 회차·같은 종목명의 지난 기록 (부상·생략 제외), 오래된 순
+const bestFrom = () => Math.max(1, D.bestFrom || 1);
 function history(w, s, name) {
   name = (name || '').trim(); if (!name) return [];
   const out = [];
-  for (let k = 1; k < w; k++) {
+  for (let k = bestFrom(); k < w; k++) {   // 설정한 주차부터만 최고 기록으로 인정
     const l = getLog(k, s); if (!l) continue;
     for (const id of l.order) {
       const r = l.ex[id];
@@ -379,7 +383,10 @@ function renderHome() {
   if (w === D.maxWeek) h += `<div class="newrow"><button class="primary" data-a="wnew" data-t="4">＋ ${w + 1}주차 시작<small>평소 주 4회</small></button>
     <button class="primary busy" data-a="wnew" data-t="2">＋ ${w + 1}주차 시작<small>바쁜 주 2회</small></button></div>`;
   else h += `<button class="primary" data-a="wlast">최신 주차(${D.maxWeek}주차)로 이동</button>`;
-  h += `<button class="statbtn" data-a="stats">📈 성장 한눈에 보기</button>`;
+  h += `<button class="statbtn" data-a="stats">📈 성장 한눈에 보기</button>
+  <label class="bestset"><span>🏆 최고 기록 기준</span>
+    <select data-a="bestFrom">${Array.from({length: D.maxWeek}, (_, i) => `<option value="${i + 1}"${i + 1 === bestFrom() ? ' selected' : ''}>${i + 1}주차부터</option>`).join('')}</select></label>
+  <p class="bestnote2">새 주를 시작할 때 채워지는 최고 기록과 정체 주수를 이 주차 이후 기록으로만 계산합니다. 운동 방법을 바꾼 주차로 맞춰 두세요.</p>`;
   h += `<div class="backup">
     <p>기록은 이 기기 브라우저에 자동 저장됩니다. 가끔 백업 파일을 저장해 두세요.</p>
     <div class="row"><button class="ghost" data-a="export">⬇︎ 백업 저장</button>
@@ -526,7 +533,8 @@ app.addEventListener('click', async e => {
 });
 
 app.addEventListener('change', e => {
-  const el = e.target, a = el.dataset.a; if (!a || a === 'label') return;
+  const el = e.target, a = el.dataset.a;
+  if (a === 'bestFrom') { D.bestFrom = +el.value; save(); toast(`최고 기록 기준: ${D.bestFrom}주차부터`); return; } if (!a || a === 'label') return;
   const {w, s, l} = cur(); if (!l) return;
   const id = el.dataset.id, r = l.ex[id]; if (!r) return;
   if (a === 'w' || a === 'r') r.vals[+el.dataset.i][a] = parseFloat(el.value);
@@ -707,7 +715,7 @@ function collect(type) {
 
 function trend(all) {
   if (all.length && all[all.length - 1].inj) return {k: 'inj', t: '🩹 부상 유지 중'};
-  const pts = all.filter(p => !p.inj);   // 부상 주차는 성장 판단에서 제외
+  const pts = all.filter(p => !p.inj && p.wk >= bestFrom());   // 부상 주차·기준 이전 주차는 성장 판단에서 제외
   if (!pts.length) return {k: 'inj', t: '🩹 부상 유지 중'};
   if (pts.length < 2) return {k: 'na', t: '기록 1회'};
   const b = bestOf(pts.map(p => ({week: p.wk, sc: {top: p.top, vol: p.vol}})));
@@ -792,7 +800,7 @@ function renderStats() {
     <div class="readout">${last.wk}주차 · 총 볼륨 ${fmt(last.vol)}kg</div>
   </div>
   <div class="seg small">${Object.keys(METRIC).map(k => `<button data-a="stM" data-m="${k}" class="${stM === k ? 'on' : ''}">${METRIC[k]}</button>`).join('')}</div>
-  <p class="hint">🔥 신기록 기준: 최고 무게가 오르면 신기록(볼륨이 줄어도), 무게가 같으면 볼륨이 커야 신기록. 부상한 주는 빼고 봅니다.<br>${stM === 'e1' ? '추정 1RM: 무게와 횟수를 합쳐 계산한 1회 최대 무게입니다. 무게가 같아도 횟수가 늘면 올라가요. 완료한 세트만 계산합니다.' : stM === 'top' ? '최고 무게: 그날 완료한 세트 중 가장 무거운 무게입니다.' : '볼륨: 그날 완료한 세트의 무게×횟수 합계입니다.'}</p>`;
+  <p class="hint">🔥 신기록 기준: 최고 무게가 오르면 신기록(볼륨이 줄어도), 무게가 같으면 볼륨이 커야 신기록. 부상한 주는 빼고, ${bestFrom()}주차 이후 기록만 봅니다.<br>${stM === 'e1' ? '추정 1RM: 무게와 횟수를 합쳐 계산한 1회 최대 무게입니다. 무게가 같아도 횟수가 늘면 올라가요. 완료한 세트만 계산합니다.' : stM === 'top' ? '최고 무게: 그날 완료한 세트 중 가장 무거운 무게입니다.' : '볼륨: 그날 완료한 세트의 무게×횟수 합계입니다.'}</p>`;
   let curS = -1;
   list.forEach((e, i) => {
     if (e.s !== curS) {
